@@ -35,6 +35,16 @@ def create_job(req: JobRequest, background: BackgroundTasks):
     return {"job_id": job.id}
 
 
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: str):
+    job = jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="找不到這個任務。")
+    if job.status == "running":
+        jobs.update(job_id, cancel_requested=True, stage="取消中")
+    return {"ok": True}
+
+
 @app.get("/api/jobs/{job_id}")
 def job_status(job_id: str):
     job = jobs.get(job_id)

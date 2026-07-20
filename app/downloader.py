@@ -1,8 +1,11 @@
 """yt-dlp 下載邏輯:展開網址(含播放清單)、逐支下載 mp3/mp4、回報進度。
 
 單支失敗不中斷整批;檔名撞名自動加 (2)、(3),絕不覆蓋 Storage 既有檔案。
+使用者可隨時取消:正在下載的那支立刻中止並清掉半成品,未開始的標記已取消。
 """
 
+import re
+from glob import escape as glob_escape
 from pathlib import Path
 
 import yt_dlp
@@ -18,6 +21,15 @@ FORMATS = ("mp3", "mp4")
 
 class DownloadError(Exception):
     pass
+
+
+class Cancelled(Exception):
+    """使用者取消。從進度 hook 一路往外丟,讓 yt-dlp 立刻停下。"""
+
+
+def _cancel_requested(job_id: str) -> bool:
+    job = jobs.get(job_id)
+    return bool(job and job.cancel_requested)
 
 
 def _base_opts() -> dict:
@@ -91,11 +103,22 @@ def _format_opts(fmt: str, quality: str) -> dict:
     return {"format": fmt_str, "merge_output_format": "mp4"}
 
 
+def _cleanup_partials(out_path: Path) -> None:
+    """取消後清掉 yt-dlp 留下的半成品(.part、.ytdl、分流暫存檔)。"""
+    stem = out_path.with_suffix("").name
+    for p in out_path.parent.glob(glob_escape(stem) + ".*"):
+        rest = p.name[len(stem):]
+        if ".part" in rest or rest.endswith(".ytdl") or re.match(r"^\.f\d+\.", rest):
+            p.unlink(missing_ok=True)
+
+
 def _download_one(job_id: str, index: int, item: jobs.Item,
                   fmt: str, quality: str) -> None:
-    """下載單支影片。任何失敗丟 DownloadError。"""
+    """下載單支影片。任何失敗丟 DownloadError;使用者取消丟 Cancelled。"""
 
     def hook(d: dict) -> None:
+        if _cancel_requested(job_id):
+            raise Cancelled()
         if d.get("status") != "downloading":
             return
         total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
@@ -114,6 +137,8 @@ def _download_one(job_id: str, index: int, item: jobs.Item,
     title = info.get("title") or "untitled"
     out_path = _unique_path(title, fmt)
     jobs.update_item(job_id, index, title=title, status="downloading")
+    if _cancel_requested(job_id):
+        raise Cancelled()
 
     # outtmpl 是模板語法,檔名中的 % 要跳脫成 %%
     outtmpl = str(out_path.with_suffix("")).replace("%", "%%") + ".%(ext)s"
@@ -125,6 +150,9 @@ def _download_one(job_id: str, index: int, item: jobs.Item,
     try:
         with yt_dlp.YoutubeDL(dl_opts) as ydl:
             ydl.download([item.url])
+    except Cancelled:
+        _cleanup_partials(out_path)
+        raise
     except Exception as e:
         raise DownloadError(f"下載失敗:{e}") from e
 
@@ -145,17 +173,33 @@ def run(job_id: str, urls: list[str], fmt: str, quality: str) -> None:
         return
     jobs.update(job_id, items=items)
 
+    was_cancelled = False
     for i, item in enumerate(items):
         if item.status == "error":   # 展開階段就壞掉的網址
             continue
+        if _cancel_requested(job_id):
+            was_cancelled = True
+            break
         jobs.update(job_id, current_index=i,
                     stage=f"下載中(第 {i + 1}/{len(items)} 支)")
         try:
             _download_one(job_id, i, item, fmt, quality)
+        except Cancelled:
+            was_cancelled = True
+            break
         except DownloadError as e:
             jobs.update_item(job_id, i, status="error", error=str(e))
 
+    if was_cancelled:
+        for j, it in enumerate(items):
+            if it.status in ("waiting", "downloading"):
+                jobs.update_item(job_id, j, status="cancelled", progress=0.0)
+
     done = sum(1 for it in items if it.status == "done")
-    failed = len(items) - done
-    stage = f"完成:成功 {done} 支" + (f",失敗 {failed} 支" if failed else "")
-    jobs.update(job_id, status="done", stage=stage, current_index=-1)
+    failed = sum(1 for it in items if it.status == "error")
+    if was_cancelled:
+        stage = f"已取消:成功 {done} 支" + (f",失敗 {failed} 支" if failed else "")
+        jobs.update(job_id, status="cancelled", stage=stage, current_index=-1)
+    else:
+        stage = f"完成:成功 {done} 支" + (f",失敗 {failed} 支" if failed else "")
+        jobs.update(job_id, status="done", stage=stage, current_index=-1)

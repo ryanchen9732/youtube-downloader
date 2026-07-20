@@ -10,7 +10,7 @@ class Item:
     """批次中的一支影片。"""
     url: str
     title: str = ""
-    status: str = "waiting"     # waiting / downloading / done / error
+    status: str = "waiting"     # waiting / downloading / done / error / cancelled
     progress: float = 0.0       # 0~1,單支下載進度
     error: str = ""
     filename: str = ""          # 完成後落地的檔名
@@ -19,9 +19,10 @@ class Item:
 @dataclass
 class Job:
     id: str
-    status: str = "running"     # running / done / error
+    status: str = "running"     # running / done / error / cancelled
     stage: str = "準備中"        # 目前階段的中文描述
     error: str = ""
+    cancel_requested: bool = False   # 使用者按了取消;下載迴圈與進度 hook 會檢查
     items: list[Item] = field(default_factory=list)
     current_index: int = -1     # 目前下載到第幾支(0-based);-1 = 還在展開網址
 

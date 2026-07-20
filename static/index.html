@@ -45,6 +45,11 @@
     padding: 9px 18px; font-size: .9rem; background: #fff;
     border: 1px solid #d0d3d9; border-radius: 8px; cursor: pointer;
   }
+  button.danger {
+    padding: 9px 18px; font-size: .9rem; background: #fff; color: #d33;
+    border: 1px solid #d33; border-radius: 8px; cursor: pointer;
+  }
+  button.danger:disabled { color: #aaa; border-color: #ccc; cursor: default; }
   #stage { font-weight: 600; margin-bottom: 12px; }
   .item { padding: 10px 0; border-top: 1px solid #eee; font-size: .9rem; }
   .item:first-child { border-top: none; }
@@ -54,6 +59,8 @@
   .item.done .bar > div { background: #2eaf62; }
   .status-text { font-size: .8rem; color: #666; margin-top: 4px; }
   .item.error .status-text { color: #d33; }
+  .item.cancelled .status-text { color: #999; }
+  .item.cancelled .bar > div { background: #bbb; }
   #errorBox { color: #d33; margin-top: 12px; font-size: .9rem; white-space: pre-wrap; }
   .hidden { display: none; }
 </style>
@@ -96,6 +103,9 @@
   <div class="card hidden" id="progressCard">
     <div id="stage"></div>
     <div id="items"></div>
+    <div style="margin-top:16px" class="hidden" id="cancelActions">
+      <button class="danger" id="cancelBtn">取消下載</button>
+    </div>
     <div style="margin-top:16px" class="hidden" id="doneActions">
       <button class="secondary" id="openFolderBtn">打開 Storage 資料夾</button>
     </div>
@@ -131,6 +141,10 @@ $('startBtn').addEventListener('click', async () => {
     const { job_id } = await res.json();
     $('progressCard').classList.remove('hidden');
     $('doneActions').classList.add('hidden');
+    $('cancelActions').classList.remove('hidden');
+    $('cancelBtn').disabled = false;
+    $('cancelBtn').textContent = '取消下載';
+    $('cancelBtn').dataset.jobId = job_id;
     $('items').innerHTML = '';
     poll(job_id);
   } catch (e) {
@@ -145,6 +159,14 @@ function poll(jobId) {
     let data;
     try {
       const res = await fetch(`/api/jobs/${jobId}`);
+      if (res.status === 404) {   // 伺服器重啟過,記憶體中的任務進度已消失
+        clearInterval(pollTimer);
+        $('stage').textContent = '伺服器重啟過,這裡看不到進度了;已在跑的下載仍會繼續,請到 Storage 資料夾確認檔案。';
+        $('cancelActions').classList.add('hidden');
+        $('doneActions').classList.remove('hidden');
+        $('startBtn').disabled = false;
+        return;
+      }
       if (!res.ok) throw new Error();
       data = await res.json();
     } catch { return; }  // 暫時連不上就下一輪再試
@@ -155,6 +177,7 @@ function poll(jobId) {
     if (data.status !== 'running') {
       clearInterval(pollTimer);
       $('startBtn').disabled = false;
+      $('cancelActions').classList.add('hidden');
       if (data.status === 'error') $('errorBox').textContent = data.error;
       else $('doneActions').classList.remove('hidden');
     }
@@ -177,6 +200,7 @@ function renderItems(items) {
     const st = el.querySelector('.status-text');
     if (it.status === 'error') st.textContent = it.error;
     else if (it.status === 'done') st.textContent = `完成:${it.filename}`;
+    else if (it.status === 'cancelled') st.textContent = '已取消';
     else if (it.status === 'downloading') st.textContent = `下載中 ${(it.progress * 100).toFixed(0)}%`;
     else st.textContent = '等待中';
   });
@@ -184,6 +208,14 @@ function renderItems(items) {
 
 $('openFolderBtn').addEventListener('click', () =>
   fetch('/api/open-folder', { method: 'POST' }));
+
+$('cancelBtn').addEventListener('click', () => {
+  const jobId = $('cancelBtn').dataset.jobId;
+  if (!jobId) return;
+  $('cancelBtn').disabled = true;
+  $('cancelBtn').textContent = '取消中…';
+  fetch(`/api/jobs/${jobId}/cancel`, { method: 'POST' });
+});
 </script>
 </body>
 </html>
