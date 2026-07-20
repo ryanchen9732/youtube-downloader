@@ -78,12 +78,15 @@ def _format_opts(fmt: str, quality: str) -> dict:
                 "preferredquality": "0",   # 最佳 VBR
             }],
         }
+    # 優先 h264(avc1):QuickTime 播不了 AV1/VP9,寧可犧牲 4K 也要雙擊能播
     if quality == "best":
-        fmt_str = ("bestvideo[ext=mp4]+bestaudio[ext=m4a]/"
+        fmt_str = ("bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/"
+                   "bestvideo[ext=mp4]+bestaudio[ext=m4a]/"
                    "bestvideo+bestaudio/best")
     else:
         h = int(quality)
-        fmt_str = (f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/"
+        fmt_str = (f"bestvideo[height<={h}][vcodec^=avc1]+bestaudio[ext=m4a]/"
+                   f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/"
                    f"bestvideo[height<={h}]+bestaudio/best[height<={h}]")
     return {"format": fmt_str, "merge_output_format": "mp4"}
 
