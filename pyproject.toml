@@ -1,0 +1,10 @@
+[project]
+name = "youtube-downloader"
+version = "0.1.0"
+description = "貼 YouTube 網址,下載成 mp3 或 mp4 到 Desktop/Storage"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "yt-dlp>=2025.6.9",
+]

@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>YouTube 下載器</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "PingFang TC", "Helvetica Neue", sans-serif;
+    background: #f5f6f8; color: #1a1a2e;
+    max-width: 720px; margin: 0 auto; padding: 32px 20px 60px;
+  }
+  h1 { font-size: 1.5rem; margin-bottom: 4px; }
+  .subtitle { color: #666; font-size: .9rem; margin-bottom: 24px; }
+  .card {
+    background: #fff; border-radius: 12px; padding: 20px;
+    box-shadow: 0 1px 4px rgba(0,0,0,.08); margin-bottom: 16px;
+  }
+  label.section { display: block; font-weight: 600; margin-bottom: 8px; font-size: .95rem; }
+  textarea {
+    width: 100%; min-height: 110px; padding: 10px; font-size: .9rem;
+    border: 1px solid #d0d3d9; border-radius: 8px; resize: vertical;
+    font-family: inherit;
+  }
+  textarea:focus { outline: 2px solid #4a6cf7; border-color: transparent; }
+  .row { display: flex; gap: 24px; flex-wrap: wrap; margin-top: 16px; }
+  .choices { display: flex; gap: 8px; }
+  .choices input[type=radio] { display: none; }
+  .choices label {
+    padding: 8px 18px; border: 1px solid #d0d3d9; border-radius: 8px;
+    cursor: pointer; font-size: .9rem; background: #fff;
+  }
+  .choices input[type=radio]:checked + label {
+    background: #4a6cf7; color: #fff; border-color: #4a6cf7;
+  }
+  #qualityBlock.hidden { display: none; }
+  button.primary {
+    width: 100%; margin-top: 20px; padding: 13px; font-size: 1rem;
+    background: #4a6cf7; color: #fff; border: none; border-radius: 8px;
+    cursor: pointer; font-weight: 600;
+  }
+  button.primary:disabled { background: #a9b6f0; cursor: default; }
+  button.secondary {
+    padding: 9px 18px; font-size: .9rem; background: #fff;
+    border: 1px solid #d0d3d9; border-radius: 8px; cursor: pointer;
+  }
+  #stage { font-weight: 600; margin-bottom: 12px; }
+  .item { padding: 10px 0; border-top: 1px solid #eee; font-size: .9rem; }
+  .item:first-child { border-top: none; }
+  .item .title { margin-bottom: 6px; word-break: break-all; }
+  .bar { height: 6px; background: #e8eaef; border-radius: 3px; overflow: hidden; }
+  .bar > div { height: 100%; background: #4a6cf7; width: 0; transition: width .3s; }
+  .item.done .bar > div { background: #2eaf62; }
+  .status-text { font-size: .8rem; color: #666; margin-top: 4px; }
+  .item.error .status-text { color: #d33; }
+  #errorBox { color: #d33; margin-top: 12px; font-size: .9rem; white-space: pre-wrap; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+  <h1>YouTube 下載器</h1>
+  <p class="subtitle">貼網址 → 下載 mp3 / mp4 到 Desktop/Storage;支援多網址與播放清單</p>
+
+  <div class="card">
+    <label class="section" for="urls">影片網址(一行一個,播放清單網址也可以)</label>
+    <textarea id="urls" placeholder="https://www.youtube.com/watch?v=..."></textarea>
+
+    <div class="row">
+      <div>
+        <label class="section">格式</label>
+        <div class="choices">
+          <input type="radio" name="fmt" id="fmt-mp4" value="mp4" checked>
+          <label for="fmt-mp4">mp4 影片</label>
+          <input type="radio" name="fmt" id="fmt-mp3" value="mp3">
+          <label for="fmt-mp3">mp3 聲音</label>
+        </div>
+      </div>
+      <div id="qualityBlock">
+        <label class="section">畫質</label>
+        <div class="choices">
+          <input type="radio" name="quality" id="q-best" value="best" checked>
+          <label for="q-best">最高</label>
+          <input type="radio" name="quality" id="q-1080" value="1080">
+          <label for="q-1080">1080p</label>
+          <input type="radio" name="quality" id="q-720" value="720">
+          <label for="q-720">720p</label>
+        </div>
+      </div>
+    </div>
+
+    <button class="primary" id="startBtn">開始下載</button>
+    <div id="errorBox"></div>
+  </div>
+
+  <div class="card hidden" id="progressCard">
+    <div id="stage"></div>
+    <div id="items"></div>
+    <div style="margin-top:16px" class="hidden" id="doneActions">
+      <button class="secondary" id="openFolderBtn">打開 Storage 資料夾</button>
+    </div>
+  </div>
+
+<script>
+const $ = id => document.getElementById(id);
+let pollTimer = null;
+
+document.querySelectorAll('input[name=fmt]').forEach(r =>
+  r.addEventListener('change', () =>
+    $('qualityBlock').classList.toggle('hidden', r.value === 'mp3' && r.checked)));
+
+$('startBtn').addEventListener('click', async () => {
+  const urls = $('urls').value.split('\n').map(s => s.trim()).filter(Boolean);
+  $('errorBox').textContent = '';
+  if (!urls.length) { $('errorBox').textContent = '請至少貼一個網址。'; return; }
+
+  const fmt = document.querySelector('input[name=fmt]:checked').value;
+  const quality = document.querySelector('input[name=quality]:checked').value;
+
+  $('startBtn').disabled = true;
+  try {
+    const res = await fetch('/api/jobs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ urls, format: fmt, quality }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `伺服器錯誤(${res.status})`);
+    }
+    const { job_id } = await res.json();
+    $('progressCard').classList.remove('hidden');
+    $('doneActions').classList.add('hidden');
+    $('items').innerHTML = '';
+    poll(job_id);
+  } catch (e) {
+    $('errorBox').textContent = e.message;
+    $('startBtn').disabled = false;
+  }
+});
+
+function poll(jobId) {
+  clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    let data;
+    try {
+      const res = await fetch(`/api/jobs/${jobId}`);
+      if (!res.ok) throw new Error();
+      data = await res.json();
+    } catch { return; }  // 暫時連不上就下一輪再試
+
+    $('stage').textContent = data.stage;
+    renderItems(data.items);
+
+    if (data.status !== 'running') {
+      clearInterval(pollTimer);
+      $('startBtn').disabled = false;
+      if (data.status === 'error') $('errorBox').textContent = data.error;
+      else $('doneActions').classList.remove('hidden');
+    }
+  }, 1000);
+}
+
+function renderItems(items) {
+  const box = $('items');
+  items.forEach((it, i) => {
+    let el = box.children[i];
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'item';
+      el.innerHTML = '<div class="title"></div><div class="bar"><div></div></div><div class="status-text"></div>';
+      box.appendChild(el);
+    }
+    el.className = 'item ' + it.status;
+    el.querySelector('.title').textContent = `${i + 1}. ${it.title}`;
+    el.querySelector('.bar > div').style.width = (it.progress * 100).toFixed(0) + '%';
+    const st = el.querySelector('.status-text');
+    if (it.status === 'error') st.textContent = it.error;
+    else if (it.status === 'done') st.textContent = `完成:${it.filename}`;
+    else if (it.status === 'downloading') st.textContent = `下載中 ${(it.progress * 100).toFixed(0)}%`;
+    else st.textContent = '等待中';
+  });
+}
+
+$('openFolderBtn').addEventListener('click', () =>
+  fetch('/api/open-folder', { method: 'POST' }));
+</script>
+</body>
+</html>
