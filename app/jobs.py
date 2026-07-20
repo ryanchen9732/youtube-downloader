@@ -43,6 +43,14 @@ def get(job_id: str) -> Job | None:
         return _jobs.get(job_id)
 
 
+def latest() -> Job | None:
+    """最近建立的任務(dict 保插入順序)。頁面重開時用來接回進度畫面。"""
+    with _lock:
+        if not _jobs:
+            return None
+        return next(reversed(_jobs.values()))
+
+
 def update(job_id: str, **fields) -> None:
     with _lock:
         job = _jobs.get(job_id)

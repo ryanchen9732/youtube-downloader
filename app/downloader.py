@@ -104,12 +104,18 @@ def _format_opts(fmt: str, quality: str) -> dict:
 
 
 def _cleanup_partials(out_path: Path) -> None:
-    """取消後清掉 yt-dlp 留下的半成品(.part、.ytdl、分流暫存檔)。"""
+    """取消後清掉 yt-dlp 留下的半成品:.part、.ytdl、分流暫存,
+    以及還沒轉成最終格式的來源檔(如 mp3 模式下載到一半取消時的 .webm)。"""
     stem = out_path.with_suffix("").name
     for p in out_path.parent.glob(glob_escape(stem) + ".*"):
+        if p == out_path:
+            continue
         rest = p.name[len(stem):]
-        if ".part" in rest or rest.endswith(".ytdl") or re.match(r"^\.f\d+\.", rest):
+        if (".part" in rest or rest.endswith(".ytdl") or re.match(r"^\.f\d+\.", rest)
+                or re.match(r"^\.(webm|m4a|opus|ogg|mp4|mkv|mp3)$", rest)):
             p.unlink(missing_ok=True)
+    # 轉檔中途被取消的半成品最終檔也不留
+    out_path.unlink(missing_ok=True)
 
 
 def _download_one(job_id: str, index: int, item: jobs.Item,
@@ -125,6 +131,11 @@ def _download_one(job_id: str, index: int, item: jobs.Item,
         if total:
             jobs.update_item(job_id, index,
                              progress=min(d.get("downloaded_bytes", 0) / total, 1.0))
+
+    def pp_hook(d: dict) -> None:
+        # 下載完成後的轉檔/合併階段也要能攔到取消
+        if _cancel_requested(job_id):
+            raise Cancelled()
 
     # 先抓標題決定檔名(撞名加編號),再用固定檔名下載
     probe_opts = _base_opts() | {"noplaylist": True}
@@ -146,6 +157,7 @@ def _download_one(job_id: str, index: int, item: jobs.Item,
         "noplaylist": True,
         "outtmpl": outtmpl,
         "progress_hooks": [hook],
+        "postprocessor_hooks": [pp_hook],
     }
     try:
         with yt_dlp.YoutubeDL(dl_opts) as ydl:
@@ -154,6 +166,11 @@ def _download_one(job_id: str, index: int, item: jobs.Item,
         _cleanup_partials(out_path)
         raise
     except Exception as e:
+        # yt-dlp 可能把 hook 丟的 Cancelled 包成自己的錯誤型別;
+        # 只要取消旗標有立起來,一律當取消處理並清半成品
+        if _cancel_requested(job_id):
+            _cleanup_partials(out_path)
+            raise Cancelled() from None
         raise DownloadError(f"下載失敗:{e}") from e
 
     if not out_path.exists():

@@ -35,6 +35,15 @@ def create_job(req: JobRequest, background: BackgroundTasks):
     return {"job_id": job.id}
 
 
+@app.get("/api/latest-job")
+def latest_job():
+    """頁面載入時查最近的任務,讓關掉頁面再開能接回進度畫面。"""
+    job = jobs.latest()
+    if not job:
+        return {"job_id": None}
+    return {"job_id": job.id, "status": job.status}
+
+
 @app.post("/api/jobs/{job_id}/cancel")
 def cancel_job(job_id: str):
     job = jobs.get(job_id)

@@ -155,7 +155,7 @@ $('startBtn').addEventListener('click', async () => {
 
 function poll(jobId) {
   clearInterval(pollTimer);
-  pollTimer = setInterval(async () => {
+  const tick = async () => {
     let data;
     try {
       const res = await fetch(`/api/jobs/${jobId}`);
@@ -181,7 +181,9 @@ function poll(jobId) {
       if (data.status === 'error') $('errorBox').textContent = data.error;
       else $('doneActions').classList.remove('hidden');
     }
-  }, 1000);
+  };
+  tick();
+  pollTimer = setInterval(tick, 1000);
 }
 
 function renderItems(items) {
@@ -216,6 +218,26 @@ $('cancelBtn').addEventListener('click', () => {
   $('cancelBtn').textContent = '取消中…';
   fetch(`/api/jobs/${jobId}/cancel`, { method: 'POST' });
 });
+
+// 頁面載入時接回最近的任務:關掉頁面下載仍在跑,重開就能看到進度
+(async () => {
+  try {
+    const res = await fetch('/api/latest-job');
+    const { job_id, status } = await res.json();
+    if (!job_id) return;
+    $('progressCard').classList.remove('hidden');
+    $('cancelBtn').dataset.jobId = job_id;
+    if (status === 'running') {
+      $('startBtn').disabled = true;
+      $('cancelActions').classList.remove('hidden');
+      $('cancelBtn').disabled = false;
+      $('cancelBtn').textContent = '取消下載';
+    } else {
+      $('doneActions').classList.remove('hidden');
+    }
+    poll(job_id);
+  } catch {}
+})();
 </script>
 </body>
 </html>
